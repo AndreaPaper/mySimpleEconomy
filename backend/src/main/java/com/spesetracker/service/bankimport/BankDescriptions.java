@@ -1,5 +1,6 @@
 package com.spesetracker.service.bankimport;
 
+import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -91,6 +92,23 @@ public final class BankDescriptions {
         return words(name).stream()
                 .filter(w -> w.length() >= 4 && !COMMON_WORDS.contains(w))
                 .anyMatch(w -> textWords.stream().anyMatch(t -> t.startsWith(w)));
+    }
+
+    // Le mensilità aggiuntive: la tredicesima (dicembre) e la quattordicesima (giugno o
+    // luglio). Pattern stretti: un "13A" da solo compare negli indirizzi ("Via Roma 13A").
+    private static final Pattern EXTRA_MONTHLY_PAY = Pattern.compile(
+            "\\btredicesim|\\bquattordicesim|\\b1[34]\\s*(?:a|ma|ª|°|esima)?\\s+mensilit|\\bmensilita\\s+aggiuntiv");
+
+    /**
+     * Se il testo della banca dice che l'accredito è una mensilità aggiuntiva. Un accredito
+     * così non è mai lo stipendio del mese, anche se arriva nella stessa categoria e vicino
+     * alla sua scadenza: si somma, non ne prende il posto.
+     */
+    public static boolean namesExtraMonthlyPay(String bankText) {
+        if (bankText == null) return false;
+        String normalized = Normalizer.normalize(bankText.toLowerCase(Locale.ITALIAN), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "");
+        return EXTRA_MONTHLY_PAY.matcher(normalized).find();
     }
 
     private static List<String> words(String value) {

@@ -50,7 +50,10 @@ public class BankImportAnalysisService {
     private static final BigDecimal RECURRING_TOLERANCE = new BigDecimal("0.20");
 
     // Una ricorrente mensile non cade mai al giorno esatto (weekend, festivi),
-    // ma nemmeno a due settimane di distanza.
+    // ma nemmeno a due settimane di distanza. È anche il confine fra lo stipendio e
+    // un'altra entrata nella sua categoria: un accredito prende il posto dello stipendio
+    // solo entro questi giorni dalla scadenza; tutto il resto (la tredicesima del 16 con
+    // lo stipendio il 27, un rimborso, un premio) si somma.
     static final int RECURRING_MATCH_DAYS = 5;
 
     private final IntesaSanpaoloParser intesaParser;
@@ -157,16 +160,22 @@ public class BankImportAnalysisService {
                             : salaryCategoryId != null && salaryResolver.looksLikeSalary(row.bankCategory(), type)
                                     ? salaryCategoryId
                                     : null;
-                    RecurringOccurrence occurrence = findRecurringOccurrence(
+                    // La tredicesima (o la quattordicesima), quando la banca la chiama così:
+                    // un'entrata in più, mai l'occorrenza di una regola. Senza questo, arrivata
+                    // nella categoria dello stipendio a pochi giorni dalla sua scadenza, ne
+                    // prenderebbe il posto, e lo stipendio vero entrerebbe come doppione.
+                    boolean extraMonthlyPay = type == TransactionType.INCOME
+                            && BankDescriptions.namesExtraMonthlyPay(row.searchableText());
+                    RecurringOccurrence occurrence = extraMonthlyPay ? null : findRecurringOccurrence(
                             inRange, recurring, claimedRecurring, row.date(), amount, type, effectiveCategoryId);
-                    if (occurrence == null) {
+                    if (occurrence == null && !extraMonthlyPay) {
                         occurrence = findReminderOccurrence(
                                 inRange, reminders, claimedRecurring, row.date(), amount, type, effectiveCategoryId);
                     }
                     Optional<Transaction> manual = occurrence != null
                             ? Optional.empty()
                             : findManualDuplicate(inRange, row.date(), amount, type);
-                    String recurringConflict = occurrence != null || manual.isPresent()
+                    String recurringConflict = occurrence != null || manual.isPresent() || extraMonthlyPay
                             ? null
                             : findRecurringConflict(inRange, recurring, row.date(), amount, type, categoryId,
                                     row.searchableText());
@@ -386,6 +395,11 @@ public class BankImportAnalysisService {
      * stipendio pagato il venerdì prima di un 27 di domenica: la riga entra al posto
      * dell'occorrenza, e la regola passa alla scadenza dopo. Fra più candidati, quello
      * con l'importo più vicino.
+     *
+     * <p>A distinguere lo stipendio da un'altra entrata nella stessa categoria è la data,
+     * non l'importo: la tredicesima vale quasi quanto lo stipendio, e il mese del bonus lo
+     * stipendio vale di più. Fuori dalla finestra la riga si somma; dentro, se la banca la
+     * chiama tredicesima, si somma lo stesso (vedi BankDescriptions.namesExtraMonthlyPay).
      */
     private RecurringOccurrence findRecurringOccurrence(
             List<Transaction> inRange, List<RecurringTransaction> rules, Set<UUID> claimed,

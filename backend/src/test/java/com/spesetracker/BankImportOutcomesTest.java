@@ -550,6 +550,136 @@ class BankImportOutcomesTest extends AbstractIntegrationTest {
     }
 
     // ------------------------------------------------------------------
+    // La tredicesima
+    //
+    // Arriva il 16 di dicembre (il 17 o il 18 se il 16 cade nel fine settimana), con lo
+    // stipendio il 27, nella stessa categoria della banca e con un importo quasi uguale.
+    // Non deve prendere il posto dello stipendio del mese: si somma. A distinguerle è la
+    // data, non l'importo: fuori dai giorni di RECURRING_MATCH_DAYS dalla scadenza la riga
+    // è un'entrata in più. E se la banca la chiama tredicesima, lo è comunque.
+    // Il percorso è quello vero: lo stipendio configurato nel profilo, che crea la regola,
+    // e la categoria della banca non ancora mappata, riconosciuta come stipendio.
+    // ------------------------------------------------------------------
+
+    /** Lo stipendio del profilo il 27: la sua regola, con scadenza e categoria. */
+    private record Stipendio(LocalDate scadenza, String categoria) {
+    }
+
+    private Stipendio stipendioNelProfilo(String token) throws Exception {
+        mockMvc.perform(MockMvcRequestBuilders.put("/api/profile")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"salaryDay\":27,\"defaultSalaryAmount\":1800.00}"))
+                .andExpect(status().isOk());
+        JsonNode regola = regolaDelloStipendio(token);
+        return new Stipendio(LocalDate.parse(regola.get("nextDueDate").asText()), regola.get("categoryId").asText());
+    }
+
+    private JsonNode regolaDelloStipendio(String token) throws Exception {
+        JsonNode regole = api.json(mockMvc.perform(MockMvcRequestBuilders.get("/api/recurring-transactions")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn());
+        assertThat(regole).hasSize(1);
+        return regole.get(0);
+    }
+
+    private Movimento tredicesimaComeStipendio(LocalDate data) {
+        // Il caso peggiore: la banca la chiama come lo stipendio, e l'importo è quasi lo stesso.
+        return stipendio(data, 1750.00);
+    }
+
+    /**
+     * Il 16, il 17 e il 18 con lo stipendio il 27: a 11, 10 e 9 giorni dalla scadenza. Ogni
+     * riga entra come nuova, già spuntata, e la categoria della banca resta proposta su
+     * quella dello stipendio: si somma allo stipendio invece di prenderne il posto.
+     */
+    @Test
+    void laTredicesimaDiMetaDicembreSiSommaAlloStipendio() throws Exception {
+        String token = api.registerAndLogin();
+        Stipendio stipendio = stipendioNelProfilo(token);
+
+        JsonNode preview = analyze(token, workbook(List.of(
+                tredicesimaComeStipendio(stipendio.scadenza().minusDays(11)),
+                tredicesimaComeStipendio(stipendio.scadenza().minusDays(10)),
+                tredicesimaComeStipendio(stipendio.scadenza().minusDays(9)))));
+
+        assertThat(esiti(preview)).containsExactly("NUOVA", "NUOVA", "NUOVA");
+        for (JsonNode row : preview.get("rows")) {
+            assertThat(row.get("selectedByDefault").asBoolean()).isTrue();
+            assertThat(row.get("matchedRecurringId").isNull()).isTrue();
+        }
+        assertThat(preview.get("unmappedCategories").get(0).get("categoryId").asText())
+                .isEqualTo(stipendio.categoria());
+    }
+
+    /** Il confine: a cinque giorni dalla scadenza è lo stipendio, a sei un'altra entrata. */
+    @Test
+    void lAccreditoDiventaLoStipendioSoloEntroCinqueGiorniDallaScadenza() throws Exception {
+        String token = api.registerAndLogin();
+        Stipendio stipendio = stipendioNelProfilo(token);
+
+        assertThat(esiti(analyze(token, workbook(List.of(stipendio(stipendio.scadenza().minusDays(5), 1800.00))))))
+                .containsExactly("SOSTITUISCE_RICORRENTE");
+        assertThat(esiti(analyze(token, workbook(List.of(stipendio(stipendio.scadenza().minusDays(6), 1800.00))))))
+                .containsExactly("NUOVA");
+    }
+
+    /**
+     * Dicembre 2026: tredicesima il 16 e stipendio anticipato al 24 (il 27 è domenica, il
+     * 25 Natale), nello stesso file. Lo stipendio prende il posto dell'occorrenza, la
+     * tredicesima no. Dopo la conferma ci sono due entrate, e la regola è avanzata una volta
+     * sola: per lo stipendio, non per la tredicesima.
+     */
+    @Test
+    void tredicesimaEStipendioNelloStessoFileEntranoEntrambi() throws Exception {
+        String token = api.registerAndLogin();
+        Stipendio stipendio = stipendioNelProfilo(token);
+
+        JsonNode preview = analyze(token, workbook(List.of(
+                tredicesimaComeStipendio(stipendio.scadenza().minusDays(11)),
+                stipendio(stipendio.scadenza().minusDays(3), 1800.00))));
+
+        assertThat(esiti(preview)).containsExactly("NUOVA", "SOSTITUISCE_RICORRENTE");
+
+        commit(token, righeDaImportare(preview, stipendio.categoria()),
+                objectMapper.createArrayNode(), objectMapper.createArrayNode());
+
+        List<String> entrate = new ArrayList<>();
+        api.listTransactions(token).forEach(t -> {
+            if (t.get("type").asText().equals("INCOME")) {
+                entrate.add(t.get("occurredOn").asText() + " " + t.get("amount").decimalValue().setScale(2).toPlainString()
+                        + " " + t.get("categoryId").asText());
+            }
+        });
+        assertThat(entrate).containsExactlyInAnyOrder(
+                stipendio.scadenza().minusDays(11) + " 1750.00 " + stipendio.categoria(),
+                stipendio.scadenza().minusDays(3) + " 1800.00 " + stipendio.categoria());
+        assertThat(regolaDelloStipendio(token).get("nextDueDate").asText())
+                .isEqualTo(stipendio.scadenza().plusMonths(1).toString());
+    }
+
+    /**
+     * Se la banca la chiama tredicesima, si somma anche a due giorni dalla scadenza dello
+     * stipendio: né al suo posto né "da controllare". Un "13A" in un indirizzo invece non
+     * è una tredicesima, e lì vale la regola di sempre.
+     */
+    @Test
+    void unaRigaCheSiChiamaTredicesimaNonPrendeMaiIlPostoDelloStipendio() throws Exception {
+        String token = api.registerAndLogin();
+        Stipendio stipendio = stipendioNelProfilo(token);
+        LocalDate vicino = stipendio.scadenza().minusDays(2);
+
+        JsonNode tredicesima = analyze(token, workbook(List.of(new Movimento(vicino, "Accredito tredicesima",
+                "TREDICESIMA MENSILITA ACME SPA", true, "Stipendi e pensioni", 1750.00))));
+        assertThat(esiti(tredicesima)).containsExactly("NUOVA");
+
+        JsonNode indirizzo = analyze(token, workbook(List.of(new Movimento(vicino, "Accredito stipendio",
+                "STIPENDIO ACME SPA VIA ROMA 13A", true, "Stipendi e pensioni", 1800.00))));
+        assertThat(esiti(indirizzo)).containsExactly("SOSTITUISCE_RICORRENTE");
+    }
+
+    // ------------------------------------------------------------------
     // La spesa fissa dei promemoria
     //
     // Il promemoria registra la sua spesa il primo del mese, come segnaposto, e la

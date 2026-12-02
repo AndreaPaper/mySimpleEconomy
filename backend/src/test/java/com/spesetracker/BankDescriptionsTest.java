@@ -60,4 +60,25 @@ class BankDescriptionsTest {
         String lungo = "A".repeat(400);
         assertThat(BankDescriptions.describe(lungo, null)).hasSize(255);
     }
+
+    // La tredicesima e la quattordicesima nei modi in cui una busta paga le scrive: un
+    // accredito così si somma allo stipendio, non ne prende il posto.
+    @Test
+    void riconosceLeMensilitaAggiuntive() {
+        assertThat(BankDescriptions.namesExtraMonthlyPay("ACCREDITO TREDICESIMA ACME SPA")).isTrue();
+        assertThat(BankDescriptions.namesExtraMonthlyPay("Quattordicesima mensilità")).isTrue();
+        assertThat(BankDescriptions.namesExtraMonthlyPay("EMOLUMENTI 13MA MENSILITA")).isTrue();
+        assertThat(BankDescriptions.namesExtraMonthlyPay("13ª mensilità dicembre")).isTrue();
+        assertThat(BankDescriptions.namesExtraMonthlyPay("14 MENSILITA GIUGNO")).isTrue();
+        assertThat(BankDescriptions.namesExtraMonthlyPay("Mensilità aggiuntiva")).isTrue();
+    }
+
+    // Un "13A" da solo è quasi sempre un numero civico: lo stipendio di chi ha la ditta
+    // in Via Roma 13A non deve diventare una tredicesima.
+    @Test
+    void nonScambiaUnIndirizzoOLoStipendioPerUnaTredicesima() {
+        assertThat(BankDescriptions.namesExtraMonthlyPay("STIPENDIO ACME SPA VIA ROMA 13A")).isFalse();
+        assertThat(BankDescriptions.namesExtraMonthlyPay("Accredito stipendio novembre")).isFalse();
+        assertThat(BankDescriptions.namesExtraMonthlyPay(null)).isFalse();
+    }
 }
