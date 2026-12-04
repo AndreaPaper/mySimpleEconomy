@@ -131,7 +131,9 @@ describe('la scelta della categoria per riga', () => {
     expect(screen.queryByRole('option', { name: /Bonus/ })).not.toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
 
-    await apriSelettoreDi('1.800')
+    // Cercata per data, non per importo: il punto delle migliaia c'è o no a seconda
+    // della versione di ICU (Node 26 e Chrome 156 scrivono "1800,00 €").
+    await apriSelettoreDi('27/02/2026')
     expect(screen.getByRole('option', { name: /Stipendio/ })).toBeInTheDocument()
   })
 

@@ -82,10 +82,14 @@ describe('accesso', () => {
   it('blocca il pulsante mentre accede', async () => {
     const utente = userEvent.setup()
     let richieste = 0
+    // La risposta parte solo quando il test ha visto il pulsante bloccato: con un
+    // ritardo fisso, sotto carico arrivava prima e il pulsante tornava "Accedi".
+    let rispondi!: () => void
+    const risposta = new Promise<void>((r) => (rispondi = r))
     server.use(
       http.post('*/api/auth/login', async () => {
         richieste++
-        await new Promise((r) => setTimeout(r, 50))
+        await risposta
         return HttpResponse.json({ token: 'tok', email: 'a@b.it' })
       }),
     )
@@ -97,6 +101,7 @@ describe('accesso', () => {
 
     expect(await screen.findByRole('button', { name: 'Accesso in corso...' })).toBeDisabled()
     await waitFor(() => expect(richieste).toBe(1))
+    rispondi()
   })
 
   it('rimanda alla registrazione', () => {
