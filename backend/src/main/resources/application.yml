@@ -43,7 +43,13 @@ server:
 app:
   jwt:
     secret: ${JWT_SECRET}
-    expiration-ms: 604800000
+    # Un anno, e il frontend lo rinnova a ogni apertura (POST /api/auth/refresh): la
+    # scadenza scorre in avanti, e si torna al login solo dopo un anno senza aprire
+    # l'app o dopo un'uscita esplicita. Prima era una settimana senza rinnovo, e una
+    # settimana dopo l'accesso l'app chiedeva di nuovo la password.
+    # Il segreto e' fisso (variabile d'ambiente su Render), quindi un riavvio non
+    # invalida i token. Cambiarlo e' la leva d'emergenza: fa uscire ogni dispositivo.
+    expiration-ms: ${JWT_EXPIRATION_MS:31536000000}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
   email:

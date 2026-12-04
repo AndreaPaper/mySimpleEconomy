@@ -52,6 +52,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [salaryDay, setSalaryDay] = useState<number | null>(null)
   const [savings, setSavings] = useState<SavingsSettings>(SAVINGS_DISABLED)
 
+  // Rinnovo del token a ogni apertura dell'app. Il token dura un anno, e scambiarlo
+  // qui con uno nuovo sposta la scadenza in avanti: finché l'app viene aperta almeno
+  // una volta l'anno, email e password non servono più, fino all'uscita esplicita.
+  // Solo il token trovato all'avvio: quello appena ricevuto da un accesso è già nuovo.
+  // Se il backend non risponde (Render che si sveglia, nessuna rete) non succede
+  // nulla: il token vecchio resta valido e il rinnovo si riprova alla prossima
+  // apertura. Se risponde 401 il token non vale più, e ci pensa client.ts a
+  // riportare al login.
+  useEffect(() => {
+    if (isLocalMode) return
+    const sent = localStorage.getItem('token')
+    if (!sent) return
+    authApi
+      .refresh()
+      .then((result) => {
+        // Nel frattempo si può essere usciti, o rientrati con un altro account: il
+        // token rinnovato non deve rimettere dentro nessuno, né sostituire quello nuovo.
+        if (localStorage.getItem('token') !== sent) return
+        localStorage.setItem('token', result.token)
+        setToken(result.token)
+      })
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     if (!token) return
     profileApi

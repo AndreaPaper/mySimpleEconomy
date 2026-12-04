@@ -38,7 +38,8 @@ Questa guida copre i passaggi che devi fare tu (creazione account, configurazion
    | `DATABASE_URL` | `jdbc:postgresql://<host-neon>/<db>?sslmode=require` |
    | `DATABASE_USERNAME` | username Neon |
    | `DATABASE_PASSWORD` | password Neon |
-   | `JWT_SECRET` | una stringa casuale di **almeno 32 caratteri** (es. generata con `openssl rand -base64 48`) |
+   | `JWT_SECRET` | una stringa casuale di **almeno 32 caratteri** (es. generata con `openssl rand -base64 48`). Deve restare fissa: cambiarla fa uscire tutti i dispositivi, ed è la leva da usare se un token è finito in mani sbagliate |
+   | `JWT_EXPIRATION_MS` | facoltativa, durata del token in millisecondi. Senza, vale un anno; l'app la rinnova a ogni apertura, quindi chiede la password solo dopo un'uscita esplicita o un anno senza aprirla |
    | `CORS_ALLOWED_ORIGINS` | per ora `http://localhost:5173` — la aggiorneremo con l'URL Vercel una volta noto |
 5. Crea il servizio. Il primo deploy richiede qualche minuto (build Docker + Maven). Nota: il free tier si "addormenta" dopo 15 minuti di inattività (cold start 30-60s alla richiesta successiva) — comportamento atteso e accettato per uso personale.
 6. A build completata, Render assegna un URL tipo `https://spesometro-backend.onrender.com`. **Dimmi questo URL.**

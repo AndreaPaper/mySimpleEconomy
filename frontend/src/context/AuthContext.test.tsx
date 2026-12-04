@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
+import { authApi } from '../api/endpoints'
 import { server, setupApiMocks } from '../test/server'
+import { navigazioniRichieste } from '../test/location'
 import { createTestQueryClient, withQueryClient } from '../test/queryClient'
 
 // La sessione. Due cose meritano un test, e nessuna delle due si vede a schermo:
@@ -209,5 +211,125 @@ describe('uscita', () => {
     expect(localStorage.getItem('email')).toBeNull()
     expect(screen.getByTestId('risparmio')).toHaveTextContent('spento')
     expect(screen.getByTestId('stipendio')).toHaveTextContent('-')
+  })
+})
+
+describe('rinnovo all avvio', () => {
+  /**
+   * Il motivo per cui il rinnovo esiste: il token salvato viene scambiato con uno
+   * nuovo di durata piena, così la scadenza scorre in avanti a ogni apertura e
+   * l'app non chiede più email e password finché la si usa.
+   */
+  it('scambia il token salvato con uno nuovo', async () => {
+    localStorage.setItem('token', 'tok-vecchio')
+    let inviato: string | null = null
+    server.use(
+      http.post('*/api/auth/refresh', ({ request }) => {
+        inviato = request.headers.get('Authorization')
+        return HttpResponse.json({ token: 'tok-nuovo', email: 'a@b.it' })
+      }),
+    )
+
+    monta()
+
+    await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('tok-nuovo'))
+    expect(localStorage.getItem('token')).toBe('tok-nuovo')
+    expect(inviato).toBe('Bearer tok-vecchio')
+  })
+
+  // Il rinnovo non è un accesso: l'evento sveglia la sincronizzazione differita,
+  // che all'avvio parte già da sé (OfflineSyncContext), e non va mandata due volte.
+  it('non emette l evento dell accesso', async () => {
+    localStorage.setItem('token', 'tok-vecchio')
+    server.use(http.post('*/api/auth/refresh', () => HttpResponse.json({ token: 'tok-nuovo', email: 'a@b.it' })))
+    const ascoltatore = vi.fn()
+    window.addEventListener('auth:login-success', ascoltatore)
+
+    monta()
+
+    await waitFor(() => expect(localStorage.getItem('token')).toBe('tok-nuovo'))
+    expect(ascoltatore).not.toHaveBeenCalled()
+    window.removeEventListener('auth:login-success', ascoltatore)
+  })
+
+  /**
+   * Il caso normale del primo caricamento con Render addormentato: il rinnovo non
+   * riesce, e il token vecchio, ancora valido, deve restare dov'è. Buttarlo via
+   * qui riporterebbe al login proprio il problema che il rinnovo risolve.
+   */
+  it('se il backend non risponde tiene il token che c era', async () => {
+    localStorage.setItem('token', 'tok-vecchio')
+    let tentato = false
+    server.use(
+      http.post('*/api/auth/refresh', () => {
+        tentato = true
+        return HttpResponse.error()
+      }),
+    )
+
+    monta()
+
+    await waitFor(() => expect(tentato).toBe(true))
+    expect(localStorage.getItem('token')).toBe('tok-vecchio')
+    expect(screen.getByTestId('token')).toHaveTextContent('tok-vecchio')
+    expect(navigazioniRichieste()).toEqual([])
+  })
+
+  // Un token che il backend rifiuta (scaduto, segreto cambiato, account cancellato)
+  // non vale più: si torna al login, come per qualunque altro 401 (client.ts).
+  it('se il token è rifiutato riporta al login', async () => {
+    localStorage.setItem('token', 'tok-scaduto')
+    server.use(http.post('*/api/auth/refresh', () => new HttpResponse(null, { status: 401 })))
+
+    monta()
+
+    await waitFor(() => expect(navigazioniRichieste()).toEqual(['http://localhost:3000/login']))
+    expect(localStorage.getItem('token')).toBeNull()
+  })
+
+  /**
+   * Chi esce mentre il rinnovo è in volo deve restare fuori: la risposta arriva
+   * dopo l'uscita, e salvarla rimetterebbe dentro con un token nuovo di zecca.
+   */
+  it('un rinnovo che arriva dopo l uscita non rimette dentro', async () => {
+    localStorage.setItem('token', 'tok-vecchio')
+    let rispondi!: () => void
+    const risposta = new Promise<void>((r) => (rispondi = r))
+    let arrivata = false
+    server.use(
+      http.post('*/api/auth/refresh', async () => {
+        arrivata = true
+        await risposta
+        return HttpResponse.json({ token: 'tok-nuovo', email: 'a@b.it' })
+      }),
+    )
+    const rinnovo = vi.spyOn(authApi, 'refresh')
+    monta()
+    await waitFor(() => expect(arrivata).toBe(true))
+
+    await userEvent.click(screen.getByText('Esci'))
+    rispondi()
+    // AuthContext si è agganciato alla stessa promessa prima del test, quindi
+    // quando questo await riprende la sua risposta è già stata gestita.
+    await rinnovo.mock.results[0].value
+
+    expect(localStorage.getItem('token')).toBeNull()
+    expect(screen.getByTestId('token')).toHaveTextContent('-')
+    rinnovo.mockRestore()
+  })
+
+  it('senza token non viene tentato', async () => {
+    let richieste = 0
+    server.use(
+      http.post('*/api/auth/refresh', () => {
+        richieste++
+        return HttpResponse.json({ token: 'tok-nuovo', email: 'a@b.it' })
+      }),
+    )
+
+    monta()
+
+    await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('-'))
+    expect(richieste).toBe(0)
   })
 })

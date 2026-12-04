@@ -34,6 +34,9 @@ export const authApi = {
     client
       .post<{ token: string; email: string }>('/auth/login', { email, password }, { timeout: 0, skipUnreachableCheck: true })
       .then((r) => r.data),
+  // Scambia il token salvato con uno nuovo di durata piena. Il token viaggia
+  // nell'header Authorization, come per ogni altra chiamata (client.ts).
+  refresh: () => client.post<{ token: string; email: string }>('/auth/refresh').then((r) => r.data),
 }
 
 export const categoriesApi = {

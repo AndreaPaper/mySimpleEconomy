@@ -77,6 +77,10 @@ public class SecurityConfig {
                         // autenticazione nel contesto, e ogni 400/404/409 arrivava al
                         // client come un 401 con corpo vuoto, nascondendo il messaggio.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        // Il rinnovo del token sta sotto /api/auth ma non e' pubblico: senza
+                        // questa riga, che deve venire prima di quella sotto, una richiesta
+                        // senza token arriverebbe al controller con il principal nullo.
+                        .requestMatchers("/api/auth/refresh").authenticated()
                         .requestMatchers("/api/auth/**", "/api/ping").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))

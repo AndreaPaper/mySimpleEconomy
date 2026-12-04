@@ -164,6 +164,14 @@ export const defaultHandlers: HttpHandler[] = [
   // --- sessione -----------------------------------------------------------
   http.post(`${API}/auth/login`, () => HttpResponse.json({ token: 'tok', email: 'utente@test.it' })),
   http.post(`${API}/auth/register`, () => HttpResponse.json({ token: 'tok', email: 'utente@test.it' })),
+  // Il rinnovo all'avvio restituisce lo stesso token ricevuto: così i test che non
+  // parlano di rinnovo vedono in localStorage il token con cui sono partiti.
+  http.post(`${API}/auth/refresh`, ({ request }) =>
+    HttpResponse.json({
+      token: request.headers.get('Authorization')?.replace('Bearer ', '') ?? 'tok',
+      email: 'utente@test.it',
+    }),
+  ),
   profileHandler(),
   http.put(`${API}/profile`, async ({ request }) =>
     HttpResponse.json({ ...profiloVuoto, ...((await request.json()) as object) }),

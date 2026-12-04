@@ -3,10 +3,12 @@ package com.spesetracker.controller;
 import com.spesetracker.dto.auth.AuthResponse;
 import com.spesetracker.dto.auth.LoginRequest;
 import com.spesetracker.dto.auth.RegisterRequest;
+import com.spesetracker.security.UserPrincipal;
 import com.spesetracker.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,5 +31,12 @@ public class AuthController {
     @PostMapping("/login")
     public AuthResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    // Scambia un token ancora valido con uno nuovo, di durata piena. Il frontend lo chiama
+    // a ogni apertura: cosi' la scadenza si sposta in avanti finche' l'app viene usata.
+    @PostMapping("/refresh")
+    public AuthResponse refresh(@AuthenticationPrincipal UserPrincipal principal) {
+        return authService.refresh(principal);
     }
 }

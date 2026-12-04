@@ -6,6 +6,7 @@ import com.spesetracker.dto.auth.RegisterRequest;
 import com.spesetracker.model.User;
 import com.spesetracker.repository.UserRepository;
 import com.spesetracker.security.JwtService;
+import com.spesetracker.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -52,5 +53,12 @@ public class AuthService {
 
         String token = jwtService.generateToken(user.getId(), user.getEmail());
         return new AuthResponse(token, user.getEmail());
+    }
+
+    // Nessun controllo sulla password: chi arriva qui ha gia' un token valido, verificato
+    // dal filtro, per un utente che esiste ancora. Il nuovo token riparte da adesso.
+    public AuthResponse refresh(UserPrincipal principal) {
+        String token = jwtService.generateToken(principal.getId(), principal.getEmail());
+        return new AuthResponse(token, principal.getEmail());
     }
 }
