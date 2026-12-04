@@ -60,3 +60,48 @@ describe('taglio dei mesi iniziali inattivi', () => {
     expect(await screen.findByText(/Media/)).toBeInTheDocument()
   })
 })
+
+// Il totale dice quanto si è messo da parte davvero. Il periodo in corso ha già
+// lo stipendio e ancora poche spese: sommarlo gonfierebbe la cifra.
+describe('il totale conta solo i periodi conclusi', () => {
+  it('lascia fuori il periodo in corso', async () => {
+    // Stipendio il 27, oggi 15 giugno. Il periodo dal 27 aprile è concluso
+    // (+1300), quello dal 27 maggio è in corso (+1800).
+    server.use(
+      http.get('*/api/transactions', () =>
+        HttpResponse.json({
+          content: [
+            transazione({ id: 'a', type: 'INCOME', amount: 1800, occurredOn: '2026-04-28' }),
+            transazione({ id: 'b', type: 'EXPENSE', amount: 500, occurredOn: '2026-05-05' }),
+            transazione({ id: 'c', type: 'INCOME', amount: 1800, occurredOn: '2026-06-01' }),
+          ],
+          hasNext: false,
+        }),
+      ),
+    )
+    mountPage(<SavingsPage />, { profile: { salaryDay: 27 } })
+
+    const etichetta = await screen.findByText('Totale del periodo concluso')
+    // Il punto delle migliaia c'è o no a seconda della versione di ICU (Node 26
+    // scrive "1300,00 €"): il test non deve dipenderne.
+    expect(etichetta.nextElementSibling).toHaveTextContent(/^1\.?300,00 €$/)
+    expect(screen.queryByText(/^3\.?100,00 €$/)).not.toBeInTheDocument()
+  })
+
+  it('senza periodi conclusi totale e media mostrano un trattino, non zero', async () => {
+    server.use(
+      http.get('*/api/transactions', () =>
+        HttpResponse.json({
+          content: [transazione({ id: 'c', type: 'INCOME', amount: 1800, occurredOn: '2026-06-01' })],
+          hasNext: false,
+        }),
+      ),
+    )
+    mountPage(<SavingsPage />, { profile: { salaryDay: 27 } })
+
+    const totale = await screen.findByText('Totale periodi conclusi')
+    expect(totale.nextElementSibling).toHaveTextContent('—')
+    expect(screen.getByText('Media periodi conclusi').nextElementSibling).toHaveTextContent('—')
+    expect(screen.queryByText('0,00 €')).not.toBeInTheDocument()
+  })
+})

@@ -69,10 +69,16 @@ export default function SavingsPage() {
   const current = periods[periods.length - 1]
   const closed = periods.slice(0, -1)
 
-  const totalSaved = periods.reduce((sum, p) => sum + p.saved, 0)
-  // Media sui soli periodi conclusi: quello in corso non è confrontabile,
-  // perché è ancora a metà strada.
-  const averageSaved = closed.length > 0 ? closed.reduce((sum, p) => sum + p.saved, 0) / closed.length : 0
+  // Totale e media sui soli periodi conclusi: quello in corso è a metà strada,
+  // con lo stipendio già entrato e gran parte delle spese ancora da fare, e
+  // gonfierebbe la cifra di un risparmio che non c'è ancora. Senza periodi
+  // conclusi non c'è niente da sommare: "—", non uno 0 che sembra un risultato.
+  const hasClosed = closed.length > 0
+  const totalSaved = closed.reduce((sum, p) => sum + p.saved, 0)
+  const averageSaved = hasClosed ? totalSaved / closed.length : 0
+  const totalText = hasClosed ? currency.format(totalSaved) : '—'
+  const averageText = hasClosed ? currency.format(averageSaved) : '—'
+  const totalColor = totalSaved < 0 ? 'text-red-600' : 'text-slate-900 dark:text-white'
 
   const targetPercent = savings.savingsPercent ?? 0
   const currentTarget = (current.income * targetPercent) / 100
@@ -141,18 +147,18 @@ export default function SavingsPage() {
         <div className="flex-1 rounded-[14px] border border-slate-200 bg-brand-300 p-3 dark:border-slate-800 dark:bg-black">
           <p className="text-[11px] text-slate-500 dark:text-slate-400">Media periodi</p>
           <p className="mt-0.5 text-[17px] font-semibold text-slate-900 dark:text-white">
-            {currency.format(averageSaved)}
+            {averageText}
           </p>
         </div>
         <div className="flex-1 rounded-[14px] border border-slate-200 bg-brand-300 p-3 dark:border-slate-800 dark:bg-black">
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {periods.length === 1 ? 'Totale periodo' : `Totale ${periods.length} periodi`}
+            {closed.length === 1
+              ? 'Totale periodo concluso'
+              : closed.length === 0
+                ? 'Totale periodi conclusi'
+                : `Totale ${closed.length} periodi conclusi`}
           </p>
-          <p
-            className={`mt-0.5 text-[17px] font-semibold ${totalSaved < 0 ? 'text-red-600' : 'text-slate-900 dark:text-white'}`}
-          >
-            {currency.format(totalSaved)}
-          </p>
+          <p className={`mt-0.5 text-[17px] font-semibold ${totalColor}`}>{totalText}</p>
         </div>
       </div>
     </div>
@@ -178,15 +184,17 @@ export default function SavingsPage() {
           sky-50 (#F0F9FF) perché la card si vedesse. */}
       <div className="rounded-2xl bg-[#e8f5ff] p-4 dark:bg-sky-950/35">
         <p className="text-xs font-medium text-sky-700 dark:text-sky-400">Media periodi conclusi</p>
-        <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">{currency.format(averageSaved)}</p>
+        <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">{averageText}</p>
       </div>
       <div className="rounded-2xl bg-amber-50 p-4 dark:bg-amber-950/30">
         <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-          Totale {periods.length === 1 ? 'del periodo' : `degli ultimi ${periods.length} periodi`}
+          {closed.length === 1
+            ? 'Totale del periodo concluso'
+            : closed.length === 0
+              ? 'Totale periodi conclusi'
+              : `Totale degli ultimi ${closed.length} periodi conclusi`}
         </p>
-        <p className={`mt-1.5 text-2xl font-bold ${totalSaved < 0 ? 'text-red-600' : 'text-slate-900 dark:text-white'}`}>
-          {currency.format(totalSaved)}
-        </p>
+        <p className={`mt-1.5 text-2xl font-bold ${totalColor}`}>{totalText}</p>
       </div>
     </div>
   )
