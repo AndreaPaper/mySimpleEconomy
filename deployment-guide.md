@@ -69,6 +69,20 @@ Render rifà il deploy automaticamente al salvataggio della variabile.
 
 Apri l'URL Vercel nel browser, registra un utente, prova a creare una categoria/transazione. Il primo caricamento potrebbe richiedere 30-60s per il cold start di Render.
 
+## 6. Backup del database
+
+Nota: questa guida descrive il primo deploy su Neon; il database oggi sta su
+Supabase (piano gratuito), dove i backup automatici non si possono scaricare.
+
+Il backup lo fa il repo **privato** `AndreaPaper/mySimpleEconomy-backup`: ogni
+notte un workflow copia lo schema `public` con `pg_dump`, prova a ricaricarlo in
+un Postgres vuoto e lo salva come commit. Il README di quel repo spiega come
+lanciarlo a mano, come ripristinare e come recuperare il backup di un giorno
+passato. Il dump non deve mai finire in questo repo, che è pubblico.
+
+Se cambi la password del database su Supabase, aggiorna anche il segreto
+`SUPABASE_DB_URL` del repo di backup (stringa del *Session pooler*).
+
 ---
 
 **Cosa mandarmi mano a mano che procedi:**
