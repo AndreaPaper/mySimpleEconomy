@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SavingsPage from './SavingsPage'
@@ -103,5 +104,65 @@ describe('il totale conta solo i periodi conclusi', () => {
     expect(totale.nextElementSibling).toHaveTextContent('—')
     expect(screen.getByText('Media periodi conclusi').nextElementSibling).toHaveTextContent('—')
     expect(screen.queryByText('0,00 €')).not.toBeInTheDocument()
+  })
+})
+
+// Sul telefono il mese toccato sul grafico si legge nell'intestazione della
+// card: il riquadro di Recharts copriva i punti vicini e rendeva difficile
+// toccare il mese accanto.
+describe('il grafico sul telefono', () => {
+  beforeEach(() => {
+    // Stipendio il 1°: i periodi coincidono con i mesi. Oggi è il 15 giugno.
+    server.use(
+      http.get('*/api/transactions', () =>
+        HttpResponse.json({
+          content: [
+            transazione({ id: 'a', type: 'INCOME', amount: 1800, occurredOn: '2026-05-10' }),
+            transazione({ id: 'b', type: 'EXPENSE', amount: 500, occurredOn: '2026-05-15' }),
+            transazione({ id: 'c', type: 'INCOME', amount: 1800, occurredOn: '2026-06-02' }),
+          ],
+          hasNext: false,
+        }),
+      ),
+    )
+  })
+
+  const intestazione = () => screen.getByRole('button', { name: 'Chiudi il dettaglio del periodo' }).parentElement
+
+  it('toccando un mese, mese e importo compaiono nell intestazione', async () => {
+    const utente = userEvent.setup()
+    mountPage(<SavingsPage />, { profile: { salaryDay: 1 }, viewport: 'mobile' })
+
+    expect(await screen.findByText('Tocca un mese per vederne il risparmio')).toBeInTheDocument()
+    const maggio = screen.getByRole('button', { name: /^maggio 2026: 1\.?300,00\s€$/ })
+    await utente.click(maggio)
+
+    expect(maggio).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('Andamento')).not.toBeInTheDocument()
+    expect(intestazione()).toHaveTextContent(/maggio 2026\s*\+1\.?300,00 €/)
+  })
+
+  it('il periodo in corso lo dice', async () => {
+    const utente = userEvent.setup()
+    mountPage(<SavingsPage />, { profile: { salaryDay: 1 }, viewport: 'mobile' })
+
+    await utente.click(await screen.findByRole('button', { name: /^giugno 2026:/ }))
+
+    expect(intestazione()).toHaveTextContent(/giugno 2026 · in corso\s*\+1\.?800,00 €/)
+  })
+
+  it('si chiude con la × o toccando di nuovo lo stesso mese', async () => {
+    const utente = userEvent.setup()
+    mountPage(<SavingsPage />, { profile: { salaryDay: 1 }, viewport: 'mobile' })
+
+    const maggio = await screen.findByRole('button', { name: /^maggio 2026:/ })
+    await utente.click(maggio)
+    await utente.click(screen.getByRole('button', { name: 'Chiudi il dettaglio del periodo' }))
+    expect(screen.getByText('Andamento')).toBeInTheDocument()
+
+    await utente.click(maggio)
+    await utente.click(maggio)
+    expect(screen.getByText('Andamento')).toBeInTheDocument()
+    expect(maggio).toHaveAttribute('aria-pressed', 'false')
   })
 })

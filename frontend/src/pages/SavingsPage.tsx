@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { TrendingDown, TrendingUp } from 'lucide-react'
+import { TrendingDown, TrendingUp, X } from 'lucide-react'
 import {
   Area,
   CartesianGrid,
   ComposedChart,
   Legend,
   Line,
+  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -47,6 +48,9 @@ export default function SavingsPage() {
   const { salaryDay, savings } = useAuth()
   const isMobile = useIsMobile()
   const [allPeriodsShown, setAllPeriodsShown] = useState(false)
+  // Il periodo toccato sul grafico del telefono: per chiave e non per indice,
+  // così resta lo stesso mese anche se l'elenco dei periodi cambia.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
 
   // L'intervallo coperto dai periodi mostrati. Il calcolo sta in
   // utils/dataWindows.ts perché il menu lo usa uguale per il prefetch; è nella
@@ -202,36 +206,113 @@ export default function SavingsPage() {
   // Su telefono il grafico tiene il solo risparmio: entrate e uscite servono a
   // spiegare *perché* si muove, ma tre serie in 110px di altezza diventano un
   // groviglio, e il perché di ogni periodo sta scritto nelle righe più sotto.
+  //
+  // Il mese toccato si legge nell'intestazione della card, non in un riquadro
+  // sul grafico: il riquadro di Recharts copriva i punti vicini, e per toccare
+  // il mese accanto bisognava mirargli intorno. Sul grafico restano solo la
+  // linea tratteggiata e il punto.
+  const selectedIndex = periods.findIndex((p) => p.periodKey === selectedKey)
+  const selected = selectedIndex === -1 ? null : periods[selectedIndex]
   const chartCard = isMobile ? (
     <div className="rounded-2xl border border-slate-200 bg-brand-300 p-3.5 dark:border-slate-800 dark:bg-black">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">Andamento</p>
-        <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#2FA36B]" />
-          Risparmiato
-        </span>
+      {/* Altezza fissa: aprendo e chiudendo il dettaglio il grafico non salta. */}
+      <div className="mb-2 flex h-11 items-end justify-between gap-2">
+        {selected ? (
+          <>
+            <div className="min-w-0">
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="capitalize">{labelOf(selected.periodKey, monthLabelFullFormatter)}</span>
+                {selected.periodKey === currentPeriodKey && ' · in corso'}
+              </p>
+              <p
+                className={`text-xl font-bold leading-tight ${selected.saved < 0 ? 'text-red-600' : 'text-emerald-600'}`}
+              >
+                {selected.saved > 0 ? '+' : ''}
+                {currency.format(selected.saved)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedKey(null)}
+              aria-label="Chiudi il dettaglio del periodo"
+              className="-mb-1.5 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center text-slate-500 dark:text-slate-400"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">Andamento</p>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                Tocca un mese per vederne il risparmio
+              </p>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#2FA36B]" />
+              Risparmiato
+            </span>
+          </>
+        )}
       </div>
-      <ResponsiveContainer width="100%" height={110}>
-        <ComposedChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
-          <defs>
-            <linearGradient id="savingsAreaMobile" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#2FA36B" stopOpacity={0.25} />
-              <stop offset="100%" stopColor="#2FA36B" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <XAxis dataKey="label" tick={{ fontSize: 9 }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-          <Tooltip formatter={(value) => currency.format(Number(value))} />
-          <ReferenceLine y={0} stroke="#94a3b8" />
-          <Area
-            type="monotone"
-            dataKey="saved"
-            name="Risparmiato"
-            stroke="#2FA36B"
-            strokeWidth={2}
-            fill="url(#savingsAreaMobile)"
-          />
-        </ComposedChart>
-      </ResponsiveContainer>
+      <div className="relative">
+        <ResponsiveContainer width="100%" height={110}>
+          <ComposedChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
+            <defs>
+              <linearGradient id="savingsAreaMobile" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2FA36B" stopOpacity={0.25} />
+                <stop offset="100%" stopColor="#2FA36B" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <XAxis dataKey="label" tick={{ fontSize: 9 }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+            <ReferenceLine y={0} stroke="#94a3b8" />
+            <Area
+              type="monotone"
+              dataKey="saved"
+              name="Risparmiato"
+              stroke="#2FA36B"
+              strokeWidth={2}
+              fill="url(#savingsAreaMobile)"
+            />
+            {selected && (
+              <ReferenceLine x={chartData[selectedIndex].label} stroke="#64748b" strokeDasharray="3 3" />
+            )}
+            {selected && (
+              <ReferenceDot
+                x={chartData[selectedIndex].label}
+                y={chartData[selectedIndex].saved}
+                r={5}
+                fill="#2FA36B"
+                stroke="#ffffff"
+                strokeWidth={2}
+              />
+            )}
+          </ComposedChart>
+        </ResponsiveContainer>
+        {/* Un pulsante per periodo, alto tutto il grafico. I punti vanno da un
+            bordo all'altro dell'area (fra i 4px di margine), a passo uguale:
+            il primo e l'ultimo pulsante sono larghi metà degli altri, così ogni
+            punto sta al centro del suo e un tocco prende il punto più vicino.
+            Pulsanti veri e non il click di Recharts: si raggiungono con Tab e
+            lo screen reader legge mese e importo. */}
+        <div className="absolute inset-y-0 left-1 right-1 flex">
+          {periods.map((p, i) => {
+            const active = p.periodKey === selectedKey
+            const atEdge = periods.length > 1 && (i === 0 || i === periods.length - 1)
+            return (
+              <button
+                key={p.periodKey}
+                type="button"
+                aria-pressed={active}
+                aria-label={`${labelOf(p.periodKey, monthLabelFullFormatter)}: ${currency.format(p.saved)}`}
+                onClick={() => setSelectedKey(active ? null : p.periodKey)}
+                className="h-full min-w-0 basis-0"
+                style={{ flexGrow: atEdge ? 0.5 : 1 }}
+              />
+            )
+          })}
+        </div>
+      </div>
     </div>
   ) : (
     <div className="rounded-2xl bg-brand-300 p-5 dark:bg-black">
