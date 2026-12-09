@@ -19,9 +19,18 @@ public class ExpenseReminderNotificationScheduler {
     private final ExpenseReminderRepository expenseReminderRepository;
     private final ExpenseReminderNotificationService notificationService;
 
-    // Ogni giorno alle 08:00, separato dal job delle 05:10 che avanza le
-    // scadenze: qui si decide solo se inviare un'email di preavviso.
-    @Scheduled(cron = "0 0 8 * * *")
+    // Ogni giorno alle 05:08, PRIMA del job delle 05:10 che avanza le scadenze:
+    // qui si decide solo se inviare un'email di preavviso.
+    //
+    // L'ordine conta. Prima girava alle 08:00, dopo l'avanzamento: il giorno della
+    // scadenza il promemoria era gia' passato alla ricorrenza successiva, e
+    // l'avviso "scade oggi" non partiva mai. Con "avvisami 0 giorni prima" non
+    // arrivava nessuna email. Gira prima, ma non c'e' rischio di avvisare per una
+    // data gia' superata: shouldNotify esclude le scadenze passate.
+    //
+    // L'orario e' quello del server (UTC su Render): le 06:08 in Italia d'inverno,
+    // le 07:08 d'estate.
+    @Scheduled(cron = "0 8 5 * * *")
     public void sendDueNotifications() {
         LocalDate today = LocalDate.now();
 

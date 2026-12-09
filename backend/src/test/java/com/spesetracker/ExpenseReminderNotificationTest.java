@@ -1,13 +1,19 @@
 package com.spesetracker;
 
+import com.spesetracker.job.ExpenseReminderAdvancementService;
+import com.spesetracker.job.ExpenseReminderNotificationScheduler;
 import com.spesetracker.job.ExpenseReminderNotificationService;
+import com.spesetracker.job.ExpenseReminderScheduler;
 import com.spesetracker.model.ExpenseReminder;
 import com.spesetracker.repository.ExpenseReminderRepository;
 import com.spesetracker.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.support.CronExpression;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,6 +42,9 @@ class ExpenseReminderNotificationTest extends AbstractIntegrationTest {
 
     @Autowired
     private ExpenseReminderRepository expenseReminderRepository;
+
+    @Autowired
+    private ExpenseReminderAdvancementService advancementService;
 
     /** Un promemoria con preavviso, scadenza fissa e nessuna notifica ancora inviata. */
     private UUID reminderConPreavviso(int giorniDiPreavviso) throws Exception {
@@ -150,7 +159,7 @@ class ExpenseReminderNotificationTest extends AbstractIntegrationTest {
     @Test
     void unInvioFallitoNonConsumaLaNotifica() throws Exception {
         UUID id = reminderConPreavviso(3);
-        doThrow(new RuntimeException("Resend non risponde"))
+        doThrow(new RuntimeException("Brevo non risponde"))
                 .when(emailNotificationService).sendReminderNotification(any(), any());
 
         assertThatThrownBy(() -> notificationService.notifyIfDue(id, SCADENZA.minusDays(2)))
@@ -163,5 +172,45 @@ class ExpenseReminderNotificationTest extends AbstractIntegrationTest {
 
         verify(emailNotificationService, times(2)).sendReminderNotification(any(), any());
         assertThat(ricarica(id).getLastNotifiedDueDate()).isEqualTo(SCADENZA);
+    }
+
+    /**
+     * Il giorno della scadenza girano due job: l'avanzamento, che sposta la scadenza alla
+     * ricorrenza successiva, e le notifiche. Qui si eseguono nell'ordine dei loro orari
+     * {@code @Scheduled}, come farebbe il server.
+     *
+     * <p>Fino a dicembre 2026 l'avanzamento girava alle 05:10 e le notifiche alle 08:00: alle
+     * 08:00 la scadenza di oggi era gia' diventata quella del mese dopo, e un promemoria con
+     * "avvisami 0 giorni prima" non mandava mai l'email (con piu' giorni di preavviso si perdeva
+     * l'avviso del giorno stesso). Il campo accetta 0, e il modulo non lo sconsiglia.
+     */
+    @Test
+    void conZeroGiorniDiPreavvisoLAvvisoArrivaIlGiornoDellaScadenza() throws Exception {
+        UUID id = reminderConPreavviso(0);
+
+        for (Runnable job : jobDelGiornoInOrdine(id, SCADENZA)) {
+            job.run();
+        }
+
+        verify(emailNotificationService, times(1)).sendReminderNotification(any(), any());
+        assertThat(ricarica(id).getLastNotifiedDueDate()).isEqualTo(SCADENZA);
+    }
+
+    /** Avanzamento e notifica di un giorno, ordinati per l'orario delle loro espressioni cron. */
+    private java.util.List<Runnable> jobDelGiornoInOrdine(UUID id, LocalDate giorno) throws Exception {
+        LocalDateTime mezzanotte = giorno.atStartOfDay();
+        LocalDateTime avanzamento = prossimaEsecuzione(ExpenseReminderScheduler.class, "advanceDueReminders", mezzanotte);
+        LocalDateTime notifica = prossimaEsecuzione(ExpenseReminderNotificationScheduler.class, "sendDueNotifications", mezzanotte);
+
+        Runnable avanza = () -> advancementService.advanceDueReminder(id, giorno);
+        Runnable notifica_ = () -> notificationService.notifyIfDue(id, giorno);
+        return notifica.isBefore(avanzamento)
+                ? java.util.List.of(notifica_, avanza)
+                : java.util.List.of(avanza, notifica_);
+    }
+
+    private LocalDateTime prossimaEsecuzione(Class<?> tipo, String metodo, LocalDateTime da) throws Exception {
+        String cron = tipo.getMethod(metodo).getAnnotation(Scheduled.class).cron();
+        return CronExpression.parse(cron).next(da);
     }
 }

@@ -45,7 +45,7 @@ public abstract class AbstractIntegrationTest {
     /**
      * L'unico bean finto della suite, e per un motivo preciso: il costruttore di
      * {@link EmailNotificationService} costruisce subito un {@code RestClient} verso l'API di
-     * Resend, quindi Spring deve creare il bean {@code RestClient.Builder} — e su una macchina
+     * Brevo, quindi Spring deve creare il bean {@code RestClient.Builder} — e su una macchina
      * dove la JVM non riesce ad aprire un socket di loopback quello fallisce, il context non si
      * carica e l'intera suite va in errore prima di iniziare.
      *

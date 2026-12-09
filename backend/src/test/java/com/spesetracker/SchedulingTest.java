@@ -113,9 +113,15 @@ class SchedulingTest extends AbstractIntegrationTest {
      * L'ordine e' la cosa che conta davvero, ed e' l'unica che si romperebbe in silenzio
      * cambiando un orario "tanto e' notte comunque".
      *
-     * <p>Prima si generano le transazioni ricorrenti, poi si avanzano i promemoria scaduti, poi
-     * si mandano le notifiche. Invertire le ultime due manderebbe l'avviso e <em>subito dopo</em>
-     * sposterebbe la scadenza: l'utente riceverebbe un preavviso per una data gia' superata.
+     * <p>Prima si generano le transazioni ricorrenti, poi si mandano le notifiche, poi si
+     * avanzano i promemoria scaduti.
+     *
+     * <p>Fino a dicembre 2026 questo test chiedeva le notifiche <em>dopo</em> l'avanzamento,
+     * temendo un preavviso per una data gia' superata. Il timore era infondato (shouldNotify
+     * esclude le scadenze passate) e l'ordine aveva un costo vero: il giorno della scadenza
+     * l'avanzamento delle 05:10 la spostava al mese dopo, e alle 08:00 l'avviso "scade oggi" non
+     * partiva piu'. Con "avvisami 0 giorni prima" non arrivava nessuna email.
+     * {@code ExpenseReminderNotificationTest} lo verifica eseguendo i due job in quest'ordine.
      */
     @Test
     void iJobGiornalieriGiranoNellOrdineGiusto() throws Exception {
@@ -128,8 +134,8 @@ class SchedulingTest extends AbstractIntegrationTest {
         LocalDateTime notifiche = primaEsecuzioneDopo(
                 cronDi(ExpenseReminderNotificationScheduler.class, "sendDueNotifications"), mezzanotte);
 
-        assertThat(ricorrenti).isBefore(avanzamento);
-        assertThat(avanzamento).isBefore(notifiche);
+        assertThat(ricorrenti).isBefore(notifiche);
+        assertThat(notifiche).isBefore(avanzamento);
         // E tutti e tre nello stesso giorno: sono un ciclo, non tre eventi slegati.
         assertThat(ricorrenti.toLocalDate()).isEqualTo(mezzanotte.toLocalDate());
         assertThat(notifiche.toLocalDate()).isEqualTo(mezzanotte.toLocalDate());

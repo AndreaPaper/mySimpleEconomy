@@ -41,6 +41,13 @@ Questa guida copre i passaggi che devi fare tu (creazione account, configurazion
    | `JWT_SECRET` | una stringa casuale di **almeno 32 caratteri** (es. generata con `openssl rand -base64 48`). Deve restare fissa: cambiarla fa uscire tutti i dispositivi, ed è la leva da usare se un token è finito in mani sbagliate |
    | `JWT_EXPIRATION_MS` | facoltativa, durata del token in millisecondi. Senza, vale un anno; l'app la rinnova a ogni apertura, quindi chiede la password solo dopo un'uscita esplicita o un anno senza aprirla |
    | `CORS_ALLOWED_ORIGINS` | per ora `http://localhost:5173` — la aggiorneremo con l'URL Vercel una volta noto |
+   | `BREVO_API_KEY` | chiave API di [Brevo](https://www.brevo.com) (piano gratuito, 300 email al giorno), da *SMTP & API → API Keys*. Serve per le email di promemoria |
+   | `EMAIL_FROM_ADDRESS` | il mittente delle email di promemoria: un indirizzo verificato su Brevo in *Senders* |
+
+   Senza le due variabili delle email l'app parte lo stesso, ma i promemoria non arrivano: il
+   log lo dice all'avvio ("Email di promemoria disattivate") e a ogni tentativo, alle 05:08 UTC.
+   Brevo e non Gmail perché il piano gratuito di Render blocca le porte SMTP in uscita; Brevo e
+   non Resend perché senza un dominio verificato Resend consegna solo al proprietario dell'account.
 5. Crea il servizio. Il primo deploy richiede qualche minuto (build Docker + Maven). Nota: il free tier si "addormenta" dopo 15 minuti di inattività (cold start 30-60s alla richiesta successiva) — comportamento atteso e accettato per uso personale.
 6. A build completata, Render assegna un URL tipo `https://spesometro-backend.onrender.com`. **Dimmi questo URL.**
 

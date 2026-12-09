@@ -36,16 +36,17 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  */
 class EmailNotificationServiceTest {
 
-    private static final String CHIAVE = "re_chiave_di_prova";
+    private static final String CHIAVE = "xkeysib-chiave-di-prova";
+    private static final String URL = "https://api.brevo.com/v3/smtp/email";
     private static final String MITTENTE = "promemoria@example.com";
 
-    private MockRestServiceServer resend;
+    private MockRestServiceServer brevo;
     private EmailNotificationService servizio;
 
     @BeforeEach
-    void preparaIlFintoResend() {
+    void preparaIlFintoBrevo() {
         RestClient.Builder builder = RestClient.builder();
-        resend = MockRestServiceServer.bindTo(builder).build();
+        brevo = MockRestServiceServer.bindTo(builder).build();
         servizio = new EmailNotificationService(builder, CHIAVE, MITTENTE);
     }
 
@@ -68,25 +69,33 @@ class EmailNotificationServiceTest {
     // La richiesta
     // ------------------------------------------------------------------
 
+    /**
+     * La forma della richiesta che Brevo accetta: chiave nell'intestazione {@code api-key}
+     * (non un Bearer), mittente e destinatari come oggetti, testo in {@code textContent}.
+     */
     @Test
-    void mandaLaRichiestaAResendConChiaveDestinatarioEContenuto() {
+    void mandaLaRichiestaABrevoConChiaveDestinatarioEContenuto() {
         LocalDate scadenza = LocalDate.now().plusDays(5);
-        resend.expect(requestTo("https://api.resend.com/emails"))
+        brevo.expect(requestTo(URL))
                 .andExpect(method(org.springframework.http.HttpMethod.POST))
-                .andExpect(header("Authorization", "Bearer " + CHIAVE))
+                .andExpect(header("api-key", CHIAVE))
                 .andExpect(content().contentTypeCompatibleWith("application/json"))
-                .andExpect(jsonPath("$.from").value(MITTENTE))
-                .andExpect(jsonPath("$.to[0]").value("andrea@example.com"))
+                .andExpect(jsonPath("$.sender.email").value(MITTENTE))
+                .andExpect(jsonPath("$.to[0].email").value("andrea@example.com"))
                 .andExpect(jsonPath("$.subject").value("Promemoria: Bollo auto tra 5 giorni"))
-                .andExpect(jsonPath("$.text").value(
+                .andExpect(jsonPath("$.textContent").value(
                         "Il promemoria \"Bollo auto\" scade il "
                                 + scadenza.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
                                 + " (tra 5 giorni)."))
-                .andRespond(withSuccess("{\"id\":\"abc\"}", org.springframework.http.MediaType.APPLICATION_JSON));
+                .andExpect(jsonPath("$.htmlContent").value(
+                        "<p>Il promemoria &quot;Bollo auto&quot; scade il "
+                                + scadenza.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                                + " (tra 5 giorni).</p>"))
+                .andRespond(withSuccess("{\"messageId\":\"<abc@smtp-relay.mailin.fr>\"}", org.springframework.http.MediaType.APPLICATION_JSON));
 
         servizio.sendReminderNotification(utente(), promemoria("Bollo auto", scadenza));
 
-        resend.verify();
+        brevo.verify();
     }
 
     // ------------------------------------------------------------------
@@ -104,7 +113,7 @@ class EmailNotificationServiceTest {
 
         servizio.sendReminderNotification(utente(), fraGiorni(1));
 
-        resend.verify();
+        brevo.verify();
     }
 
     @Test
@@ -113,7 +122,7 @@ class EmailNotificationServiceTest {
 
         servizio.sendReminderNotification(utente(), fraGiorni(3));
 
-        resend.verify();
+        brevo.verify();
     }
 
     @Test
@@ -122,7 +131,7 @@ class EmailNotificationServiceTest {
 
         servizio.sendReminderNotification(utente(), fraGiorni(0));
 
-        resend.verify();
+        brevo.verify();
     }
 
     /**
@@ -135,7 +144,7 @@ class EmailNotificationServiceTest {
 
         servizio.sendReminderNotification(utente(), fraGiorni(-2));
 
-        resend.verify();
+        brevo.verify();
     }
 
     // ------------------------------------------------------------------
@@ -149,8 +158,8 @@ class EmailNotificationServiceTest {
      * l'utente non riceverebbe mai l'avviso — senza che nulla, da nessuna parte, lo segnali.
      */
     @Test
-    void unErroreDiResendPropagaInveceDiEssereInghiottito() {
-        resend.expect(requestTo("https://api.resend.com/emails"))
+    void unErroreDiBrevoPropagaInveceDiEssereInghiottito() {
+        brevo.expect(requestTo(URL))
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
 
         assertThatThrownBy(() -> servizio.sendReminderNotification(utente(), fraGiorni(3)))
@@ -159,7 +168,7 @@ class EmailNotificationServiceTest {
 
     @Test
     void ancheUnGuastoDelServizioPropaga() {
-        resend.expect(requestTo("https://api.resend.com/emails"))
+        brevo.expect(requestTo(URL))
                 .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
 
         assertThatThrownBy(() -> servizio.sendReminderNotification(utente(), fraGiorni(3)))
@@ -169,16 +178,66 @@ class EmailNotificationServiceTest {
     // Una risposta vuota va bene: il corpo non viene letto (toBodilessEntity).
     @Test
     void unaRispostaSenzaCorpoNonEUnProblema() {
-        resend.expect(requestTo("https://api.resend.com/emails")).andRespond(withSuccess());
+        brevo.expect(requestTo(URL)).andRespond(withSuccess());
 
         assertThatCode(() -> servizio.sendReminderNotification(utente(), fraGiorni(3)))
                 .doesNotThrowAnyException();
     }
 
+    /**
+     * Il messaggio d'errore deve riportare la risposta di Brevo: e' l'unica cosa che si legge
+     * nel log di Render quando un invio fallisce. Con Resend il rifiuto era un 403 ("puoi
+     * mandare email di prova solo a te stesso") e per capirlo serviva il corpo, non il codice.
+     */
+    @Test
+    void ilRifiutoDiBrevoArrivaNelMessaggioDErrore() {
+        brevo.expect(requestTo(URL))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"unauthorized\",\"message\":\"Key not found\"}"));
+
+        assertThatThrownBy(() -> servizio.sendReminderNotification(utente(), fraGiorni(3)))
+                .isInstanceOf(RestClientResponseException.class)
+                .hasMessageContaining("Key not found");
+    }
+
+    /**
+     * Senza chiave non si chiama nemmeno Brevo: l'errore dice quale variabile manca su Render,
+     * invece di un 401 da decifrare. Nessuna richiesta attesa dal finto server: se il servizio
+     * la facesse comunque, {@code verify()} fallirebbe.
+     */
+    @Test
+    void senzaChiaveLErroreDiceQualeVariabileManca() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer nessunaChiamata = MockRestServiceServer.bindTo(builder).build();
+        EmailNotificationService senzaChiave = new EmailNotificationService(builder, "", MITTENTE);
+
+        assertThatThrownBy(() -> senzaChiave.sendReminderNotification(utente(), fraGiorni(3)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("BREVO_API_KEY");
+        nessunaChiamata.verify();
+    }
+
+    /**
+     * Brevo rifiuta un mittente non verificato. Un mittente "di comodo" predefinito, come era
+     * onboarding@resend.dev, e' proprio la trappola da cui veniamo: meglio un errore esplicito.
+     */
+    @Test
+    void senzaMittenteLErroreDiceQualeVariabileManca() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer nessunaChiamata = MockRestServiceServer.bindTo(builder).build();
+        EmailNotificationService senzaMittente = new EmailNotificationService(builder, CHIAVE, " ");
+
+        assertThatThrownBy(() -> senzaMittente.sendReminderNotification(utente(), fraGiorni(3)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("EMAIL_FROM_ADDRESS");
+        nessunaChiamata.verify();
+    }
+
     private void attendiOggettoCheContiene(String quando) {
-        resend.expect(requestTo("https://api.resend.com/emails"))
+        brevo.expect(requestTo(URL))
                 .andExpect(jsonPath("$.subject").value("Promemoria: Bollo auto " + quando))
-                .andExpect(jsonPath("$.text").value(org.hamcrest.Matchers.containsString("(" + quando + ")")))
+                .andExpect(jsonPath("$.textContent").value(org.hamcrest.Matchers.containsString("(" + quando + ")")))
                 .andRespond(withSuccess());
     }
 }

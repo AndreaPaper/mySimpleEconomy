@@ -158,7 +158,7 @@ class SchedulerResilienceTest extends AbstractIntegrationTest {
         UUID guasta = UUID.fromString(api.createReminder(token, categoryId, "Guasta", oggi, "MONTH", 1, 3, null, null));
         UUID terza = UUID.fromString(api.createReminder(token, categoryId, "Terza", oggi, "MONTH", 1, 3, null, null));
 
-        doThrow(new RuntimeException("Resend non risponde"))
+        doThrow(new RuntimeException("Brevo non risponde"))
                 .when(notificationService).notifyIfDue(eq(guasta), any());
 
         notificationScheduler.sendDueNotifications();
