@@ -127,22 +127,17 @@ public class BankImportAnalysisService {
             } else if (mappedToSkip || matchesExclusion(row, exclusions)) {
                 outcome = BankImportOutcome.ESCLUSA;
             } else {
-                List<Transaction> candidates = row.booked()
-                        ? findProvisionalCandidates(provisional, claimedProvisional, row.date(), amount, type)
-                        : List.of();
+                Optional<Transaction> provisionalMatch = row.booked()
+                        ? findProvisionalMatch(provisional, claimedProvisional, row.date(), amount, type,
+                                row.searchableText())
+                        : Optional.empty();
 
-                if (candidates.size() == 1) {
-                    Transaction match = candidates.get(0);
+                if (provisionalMatch.isPresent()) {
+                    Transaction match = provisionalMatch.get();
                     claimedProvisional.add(match.getId());
                     outcome = BankImportOutcome.AGGIORNA_PROVVISORIA;
                     matchedTransactionId = match.getId();
                     conflict = "Importata quando era ancora provvisoria: " + describeTransaction(match);
-                } else if (candidates.size() > 1) {
-                    // Indovinare qui vorrebbe dire riscrivere la spesa sbagliata
-                    // senza dirlo: meglio chiedere.
-                    outcome = BankImportOutcome.SOSPETTO_MANUALE;
-                    conflict = candidates.size() + " movimenti provvisori con lo stesso importo in questi giorni: "
-                            + "non so quale di loro sia diventato questo.";
                 } else if (!row.booked() && settledVersion(inRange, row.date(), amount, type).isPresent()) {
                     // Un export vecchio ripassato dopo uno piu' recente: qui la
                     // riga e' ancora provvisoria, ma in archivio c'e' gia' la sua
@@ -285,14 +280,43 @@ public class BankImportAnalysisService {
         }
     }
 
-    private List<Transaction> findProvisionalCandidates(
-            List<Transaction> provisional, Set<UUID> claimed, LocalDate date, BigDecimal amount, TransactionType type) {
+    /**
+     * La provvisoria di cui la riga contabilizzata è la versione definitiva: stesso importo,
+     * data vicina e lo stesso esercente.
+     *
+     * <p>Il nome conta. Con il solo importo, due spese diverse da 10 € lo stesso giorno (la
+     * metro e un distributore) avevano due provvisorie candidate ciascuna, finivano entrambe
+     * fra quelle "da controllare" e spuntarle aggiungeva una riga accanto alla provvisoria,
+     * che restava: lo stesso movimento contato due volte.
+     *
+     * <p>Il nome della provvisoria è quasi sempre l'inizio di quello definitivo ("Yuan Srl"
+     * → "Yuan Srl Via Ettore Vernazz"), ma nei pagamenti all'estero la banca non lo scrive
+     * ("Pagamento Effettuato Su Pos Estero"): una provvisoria così si abbina a qualunque
+     * nome, dopo quelle che lo nominano. Una provvisoria con un altro nome è un'altra spesa,
+     * anche se costa uguale.
+     *
+     * <p>Fra più candidate valide si prende la più vicina per data. Se sono gemelle (stesso
+     * nome, stesso importo, come due caffè in due giorni di fila) la scelta non cambia il
+     * risultato: la definitiva ne riscrive data e descrizione, e ogni riga del file si prende
+     * la sua.
+     */
+    private Optional<Transaction> findProvisionalMatch(
+            List<Transaction> provisional, Set<UUID> claimed, LocalDate date, BigDecimal amount,
+            TransactionType type, String rowText) {
         return provisional.stream()
                 .filter(t -> !claimed.contains(t.getId()))
                 .filter(t -> t.getType() == type)
                 .filter(t -> t.getAmount().compareTo(amount) == 0)
                 .filter(t -> Math.abs(ChronoUnit.DAYS.between(t.getOccurredOn(), date)) <= PROVISIONAL_MATCH_DAYS)
-                .toList();
+                .filter(t -> namesMerchant(t) ? BankDescriptions.mentions(rowText, t.getDescription()) : true)
+                .min(Comparator
+                        .comparing((Transaction t) -> namesMerchant(t) ? 0 : 1)
+                        .thenComparing(t -> Math.abs(ChronoUnit.DAYS.between(t.getOccurredOn(), date)))
+                        .thenComparing(Transaction::getOccurredOn));
+    }
+
+    private static boolean namesMerchant(Transaction provisional) {
+        return !BankDescriptions.namesNoMerchant(provisional.getDescription());
     }
 
     // La versione gia' contabilizzata di un movimento che nel file e' ancora

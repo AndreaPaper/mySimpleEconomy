@@ -73,6 +73,19 @@ class BankDescriptionsTest {
         assertThat(BankDescriptions.namesExtraMonthlyPay("Mensilità aggiuntiva")).isTrue();
     }
 
+    // I pagamenti all'estero ancora provvisori non hanno il nome del negozio: l'import li
+    // abbina alla riga definitiva solo per importo e data, invece che anche per nome.
+    @Test
+    void riconosceUnaDescrizioneCheNonNominaLEsercente() {
+        assertThat(BankDescriptions.namesNoMerchant("Pagamento Effettuato Su Pos Estero")).isTrue();
+        assertThat(BankDescriptions.namesNoMerchant("Pagamento Pos")).isTrue();
+        assertThat(BankDescriptions.namesNoMerchant(null)).isTrue();
+
+        assertThat(BankDescriptions.namesNoMerchant("Yuan Srl")).isFalse();
+        assertThat(BankDescriptions.namesNoMerchant("Panificio Sanso'")).isFalse();
+        assertThat(BankDescriptions.namesNoMerchant("SumUp *GOOD BAR SAS d")).isFalse();
+    }
+
     // Un "13A" da solo è quasi sempre un numero civico: lo stipendio di chi ha la ditta
     // in Via Roma 13A non deve diventare una tredicesima.
     @Test

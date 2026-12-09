@@ -94,6 +94,23 @@ public final class BankDescriptions {
                 .anyMatch(w -> textWords.stream().anyMatch(t -> t.startsWith(w)));
     }
 
+    // Parole con cui la banca descrive come si è pagato: in una descrizione fatta solo di
+    // queste l'esercente manca.
+    private static final List<String> PAYMENT_WORDS = List.of(
+            "effettuato", "estero", "tramite", "mediante", "operazione", "movimento", "contactless", "online");
+
+    /**
+     * Se una descrizione non nomina l'esercente: nessuna parola significativa (quattro
+     * lettere o più, non fra quelle comuni né fra quelle del mezzo di pagamento). È il
+     * caso dei pagamenti all'estero ancora provvisori, che la banca chiama tutti
+     * "Pagamento Effettuato Su Pos Estero" e che {@link #mentions} non abbinerebbe mai.
+     */
+    public static boolean namesNoMerchant(String description) {
+        if (description == null) return true;
+        return words(description).stream()
+                .noneMatch(w -> w.length() >= 4 && !COMMON_WORDS.contains(w) && !PAYMENT_WORDS.contains(w));
+    }
+
     // Le mensilità aggiuntive: la tredicesima (dicembre) e la quattordicesima (giugno o
     // luglio). Pattern stretti: un "13A" da solo compare negli indirizzi ("Via Roma 13A").
     private static final Pattern EXTRA_MONTHLY_PAY = Pattern.compile(

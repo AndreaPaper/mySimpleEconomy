@@ -177,26 +177,95 @@ class BankImportOutcomesTest extends AbstractIntegrationTest {
                 .contains("Già presente, scritta a mano: " + GIORNO.format(DATA) + " · 57,40 €");
     }
 
+    // ------------------------------------------------------------------
+    // AGGIORNA_PROVVISORIA: quale provvisoria è diventata definitiva
+    // ------------------------------------------------------------------
+
     /**
-     * Due provvisorie con lo stesso importo negli stessi giorni: indovinare quale sia diventata
-     * definitiva vorrebbe dire riscrivere la spesa sbagliata senza dirlo. L'app si ferma e
-     * chiede.
+     * Il caso dell'1/12/2026 a Berlino: la metro e un distributore, 10 € ciascuno, lo stesso
+     * giorno. All'estero la banca scrive le provvisorie senza il nome del negozio, quindi in
+     * archivio c'erano due "Pagamento Effettuato Su Pos Estero" da 10 €. Ciascuna riga
+     * definitiva ne aveva due candidate, finivano entrambe "da controllare", e spuntarle
+     * aggiungeva una riga accanto alla provvisoria: ogni spesa contata due volte. Ora ogni
+     * riga si prende la sua provvisoria, e alla fine le spese sono due.
      */
     @Test
-    void duePrevvisorieAmbigueFannoFermareLApp() throws Exception {
+    void dueSpeseConLoStessoImportoPrendonoCiascunaUnaProvvisoriaEstera() throws Exception {
         String token = api.registerAndLogin();
-        byte[] provvisorio = workbook(List.of(
-                new Movimento(DATA, "Pagamento Pos", "PRIMO NEGOZIO", false, "Salute", -57.40),
-                new Movimento(DATA.plusDays(1), "Pagamento Pos", "SECONDO NEGOZIO", false, "Salute", -57.40)));
-        importaTutto(token, provvisorio);
+        importaTutto(token, workbook(List.of(
+                new Movimento(DATA, "Pagamento Effettuato Su Pos Estero", "Ore 0912", false, "Trasporti", -10),
+                new Movimento(DATA, "Pagamento Effettuato Su Pos Estero", "Ore 1430", false, "Trasporti", -10))));
 
-        // Ora la banca contabilizza: una sola riga, ma due candidate in archivio.
         JsonNode preview = analyze(token, workbook(List.of(
-                new Movimento(DATA.plusDays(2), "Farmacia Economica", "DEFINITIVO", true, "Salute", -57.40))));
+                new Movimento(DATA, "SBahn Berlin Automat Berlin", "SBAHN", true, "Trasporti", -10),
+                new Movimento(DATA, "Tbn Vending Gmbh Zossen", "TBN VENDING", true, "Trasporti", -10))));
 
-        assertThat(esiti(preview)).containsExactly("SOSPETTO_MANUALE");
-        assertThat(preview.get("rows").get(0).get("conflictDescription").asText())
-                .contains("non so quale di loro sia diventato questo");
+        assertThat(esiti(preview)).containsExactly("AGGIORNA_PROVVISORIA", "AGGIORNA_PROVVISORIA");
+        assertThat(preview.get("rows").get(0).get("matchedTransactionId").asText())
+                .isNotEqualTo(preview.get("rows").get(1).get("matchedTransactionId").asText());
+
+        String categoria = api.createExpenseCategory(token);
+        commit(token, righeDaImportare(preview, categoria),
+                objectMapper.createArrayNode(), objectMapper.createArrayNode());
+        assertThat(descrizioni(api.listTransactions(token)))
+                .containsExactlyInAnyOrder("SBahn Berlin Automat Berlin", "Tbn Vending Gmbh Zossen");
+    }
+
+    /**
+     * Due provvisorie gemelle, come due caffè allo stesso bar in due giorni di fila: stesso
+     * nome, stesso importo. Le righe definitive le prendono una ciascuna, ognuna quella del
+     * suo giorno, invece di fermarsi a chiedere quale sia quale.
+     */
+    @Test
+    void dueProvvisorieGemelleVengonoAbbinateUnaPerRiga() throws Exception {
+        String token = api.registerAndLogin();
+        importaTutto(token, workbook(List.of(
+                new Movimento(DATA, "Pagamento Pos", "Panificio Sanso'", false, "Bar", -1.10),
+                new Movimento(DATA.plusDays(1), "Pagamento Pos", "Panificio Sanso'", false, "Bar", -1.10))));
+        String delPrimoGiorno = idDelGiorno(api.listTransactions(token), DATA);
+
+        JsonNode preview = analyze(token, workbook(List.of(
+                new Movimento(DATA.plusDays(1), "Panificio Sanso' Via Fiesch", "PANIFICIO", true, "Bar", -1.10),
+                new Movimento(DATA, "Panificio Sanso' Via Fiesch", "PANIFICIO", true, "Bar", -1.10))));
+
+        assertThat(esiti(preview)).containsExactly("AGGIORNA_PROVVISORIA", "AGGIORNA_PROVVISORIA");
+        assertThat(preview.get("rows").get(1).get("matchedTransactionId").asText()).isEqualTo(delPrimoGiorno);
+    }
+
+    /**
+     * Stesso importo, data vicina, ma un altro negozio: è un'altra spesa. La riga entra come
+     * nuova e la provvisoria resta ad aspettare la sua versione definitiva.
+     */
+    @Test
+    void unaProvvisoriaConUnAltroNomeNonVieneRiscritta() throws Exception {
+        String token = api.registerAndLogin();
+        importaTutto(token, workbook(List.of(
+                new Movimento(DATA, "Pagamento Pos", "Yuan Srl", false, "Ristoranti", -10))));
+
+        JsonNode preview = analyze(token, workbook(List.of(
+                new Movimento(DATA, "Coop Genova Gastaldi Genova", "COOP", true, "Supermercato", -10))));
+
+        assertThat(esiti(preview)).containsExactly("NUOVA");
+    }
+
+    /**
+     * Quando ci sono sia la provvisoria che nomina il negozio sia una estera senza nome, la
+     * riga prende quella col nome, anche se l'altra è più vicina per data: l'estera resta
+     * per la spesa a cui appartiene davvero.
+     */
+    @Test
+    void laProvvisoriaColNomeVincePrimaDiQuellaEstera() throws Exception {
+        String token = api.registerAndLogin();
+        importaTutto(token, workbook(List.of(
+                new Movimento(DATA, "Pagamento Effettuato Su Pos Estero", "Ore 0912", false, "Ristoranti", -10),
+                new Movimento(DATA.plusDays(2), "Pagamento Pos", "Yuan Srl", false, "Ristoranti", -10))));
+        String yuan = idDelGiorno(api.listTransactions(token), DATA.plusDays(2));
+
+        JsonNode preview = analyze(token, workbook(List.of(
+                new Movimento(DATA, "Yuan Srl Via Ettore Vernazz", "YUAN", true, "Ristoranti", -10))));
+
+        assertThat(esiti(preview)).containsExactly("AGGIORNA_PROVVISORIA");
+        assertThat(preview.get("rows").get(0).get("matchedTransactionId").asText()).isEqualTo(yuan);
     }
 
     /**
@@ -881,6 +950,19 @@ class BankImportOutcomesTest extends AbstractIntegrationTest {
         List<String> out = new ArrayList<>();
         for (JsonNode row : preview.get("rows")) out.add(row.get("outcome").asText());
         return out;
+    }
+
+    private List<String> descrizioni(JsonNode transazioni) {
+        List<String> out = new ArrayList<>();
+        for (JsonNode t : transazioni) out.add(t.get("description").asText());
+        return out;
+    }
+
+    private String idDelGiorno(JsonNode transazioni, LocalDate giorno) {
+        for (JsonNode t : transazioni) {
+            if (t.get("occurredOn").asText().equals(giorno.toString())) return t.get("id").asText();
+        }
+        throw new IllegalStateException("Nessuna transazione il " + giorno);
     }
 
     private JsonNode analyze(String token, byte[] file) throws Exception {
